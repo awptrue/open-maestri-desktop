@@ -36,7 +36,7 @@ import {
   createTextContent,
 } from '@shared/models/node-content'
 import { newId } from '@shared/models/codec'
-import { sanitizeFileName } from './paths'
+import { resolveWorkspaceWorkingDirectory, sanitizeFileName } from './paths'
 import type { WorkspaceStore } from './workspace/workspace-store'
 import type { TerminalManager } from './terminal/terminal-manager'
 import type { TerminalSession } from './terminal/terminal-session'
@@ -120,7 +120,7 @@ export function registerIpcBridge(deps: BridgeDeps): void {
       // aqui com `active` ainda vazio e criariam dois workspaces. A promessa
       // compartilhada faz a segunda esperar a primeira.
       creating ??= store
-        .createWorkspace(req.name?.trim() || 'Workspace', req.workingDirectory?.trim() || process.cwd())
+        .createWorkspace(req.name?.trim() || 'Workspace', resolveWorkspaceWorkingDirectory(req.workingDirectory))
         .finally(() => {
           creating = undefined
         })

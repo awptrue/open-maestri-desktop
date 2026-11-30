@@ -34,9 +34,9 @@ export function Viewport({ children, onBackgroundClick }: Props): React.JSX.Elem
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return
+      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return
       const target = e.target
-      if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, button, select'))) return
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, button, select, a[href], .xterm'))) return
       if (e.code === 'Space' && !e.repeat) {
         spaceRef.current = true
         document.body.style.cursor = 'grab'
@@ -117,7 +117,10 @@ export function Viewport({ children, onBackgroundClick }: Props): React.JSX.Elem
   return (
     <div
       ref={rootRef}
-      className="canvas-viewport"
+      className={`canvas-viewport${panMode ? ' is-panning' : ''}`}
+      role="group"
+      aria-label="Área de navegação do canvas"
+      tabIndex={0}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}

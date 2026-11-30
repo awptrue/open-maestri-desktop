@@ -9,10 +9,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { CANVAS_ZOOM_STEP } from '@shared/constants'
-import { createStickyNoteContent, createTerminalContent, createTextContent } from '@shared/models/node-content'
+import { CANVAS_MAX_ZOOM, CANVAS_MIN_ZOOM, CANVAS_ZOOM_STEP } from '@shared/constants'
+import { createFileTreeContent, createStickyNoteContent, createTerminalContent, createTextContent, type AgentType } from '@shared/models/node-content'
 
 import { api, hasBridge } from './api'
+import { canConnectNodes, fitFrames, placeNode } from './canvas/canvas-actions'
+import { CanvasHeader, CanvasIcon, CanvasLanding, TERMINAL_PRESETS, type CreateTool } from './canvas/CanvasChrome'
 import { CanvasNodes, NODE_DEFAULT_SIZE } from './canvas/CanvasNodes'
 import { ConnectionLayer, flattenConnections } from './canvas/ConnectionLayer'
 import { Viewport } from './canvas/Viewport'
@@ -36,12 +38,19 @@ export function App(): React.JSX.Element {
   const clearSelection = useCanvasStore((s) => s.clearSelection)
   const viewport = useCanvasStore((s) => s.viewport)
   const setZoom = useCanvasStore((s) => s.setZoom)
+  const panMode = useCanvasStore((s) => s.panMode)
+  const togglePanMode = useCanvasStore((s) => s.togglePanMode)
   const moveNode = useCanvasStore((s) => s.moveNode)
 
   const containerRef = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [booting, setBooting] = useState(true)
   const [bootError, setBootError] = useState<string | undefined>(undefined)
+  const [bootAttempt, setBootAttempt] = useState(0)
+  const [actionError, setActionError] = useState<string>()
+  const [creating, setCreating] = useState(false)
+  const createInFlight = useRef(false)
+  const [agentType, setAgentType] = useState<AgentType>('generic_shell')
 
   // -------------------------------------------------------------------------
   // Boot: abre o workspace ativo (ou cria um) no processo main.
@@ -56,7 +65,7 @@ export function App(): React.JSX.Element {
         })
         if (cancelled) return
         if (!snapshot) {
-          setBootError('Nao foi possivel abrir ou criar o workspace.')
+          setBootError(hasBridge() ? 'Nenhum workspace foi retornado.' : 'A integração com o aplicativo não está disponível.')
           return
         }
         setDocument(snapshot.document)
@@ -69,7 +78,13 @@ export function App(): React.JSX.Element {
     return () => {
       cancelled = true
     }
-  }, [setDocument])
+  }, [bootAttempt, setDocument])
+
+  function retryBoot(): void {
+    setBooting(true)
+    setBootError(undefined)
+    setBootAttempt((attempt) => attempt + 1)
+  }
 
   // Mudancas vindas do main (autosave de outro lugar, comando do CLI).
   useEffect(() => {
@@ -154,7 +169,10 @@ export function App(): React.JSX.Element {
 
   const renderedConnections = useMemo(() => flattenConnections(connectionSets), [connectionSets])
 
-  const firstSelected = selectedIds.size === 1 ? [...selectedIds][0] : undefined
+  const [firstId, secondId] = selectedIds
+  const firstSelected = selectedIds.size === 1 ? firstId : undefined
+  const canConnectPair = selectedIds.size === 2 && !!firstId && !!secondId &&
+    canConnectNodes({ nodes, connections, noteConnections, portalConnections }, firstId, secondId)
 
   const onSelect = useCallback((id: string, additive: boolean) => select(id, additive), [select])
   const onDrag = useCallback((id: string, x: number, y: number) => moveNode(id, x, y), [moveNode])
@@ -176,11 +194,28 @@ export function App(): React.JSX.Element {
   // -------------------------------------------------------------------------
   /** Cria a conexao entre dois nos e recarrega o documento com os ids do main. */
   const connectNodes = useCallback(async (fromId: string, toId: string) => {
-    if (fromId === toId) return
-    const created = await api.workspace.addConnection({ aId: fromId, bId: toId })
-    if (!created) return
-    const snapshot = await api.workspace.open({ workspaceId: useCanvasStore.getState().document?.payload.id })
-    if (snapshot) useCanvasStore.getState().setDocument(snapshot.document)
+    const state = useCanvasStore.getState()
+    const workspaceId = state.document?.payload.id
+    if (!workspaceId || !canConnectNodes(state, fromId, toId)) return
+    setActionError(undefined)
+    try {
+      const created = await api.workspace.addConnection({ aId: fromId, bId: toId })
+      if (!created) {
+        setActionError('Não foi possível conectar os nós.')
+        return
+      }
+      const snapshot = await api.workspace.open({ workspaceId })
+      const current = useCanvasStore.getState()
+      if (current.document?.payload.id !== workspaceId) return
+      if (snapshot?.document.payload.id === workspaceId) {
+        current.setDocument(snapshot.document)
+        useCanvasStore.setState({ viewport: current.viewport })
+      } else {
+        setActionError('Conexão criada, mas não foi possível atualizar o canvas.')
+      }
+    } catch {
+      setActionError('Não foi possível concluir a operação de conexão.')
+    }
   }, [])
 
   const connectSelected = useCallback(async () => {
@@ -203,97 +238,92 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
       // Alguem ja tratou (xterm, textarea, menu): nao roubar o atalho.
-      if (e.defaultPrevented) return
-      const target = e.target as HTMLElement | null
+      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return
+      const target = e.target
       // Botoes tratam Enter/Espaco como ativacao: apagar nó ou conectar aqui
       // faria a tecla disparar duas acoes diferentes.
-      if (target?.tagName === 'BUTTON') return
-      const editing =
-        target?.tagName === 'TEXTAREA' || target?.tagName === 'INPUT' || target?.isContentEditable === true
-      if (editing) return
-      if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, button, a[href], .xterm'))) return
+      if (e.key === 'Escape') clearSelection()
+      if ((e.key === 'Delete' || e.key === 'Backspace') && useCanvasStore.getState().selectedIds.size && !e.repeat) {
         e.preventDefault()
-        void deleteSelected()
+        setActionError(undefined)
+        void deleteSelected().catch(() => setActionError('Não foi possível remover todos os nós selecionados.'))
       }
-      if (e.key === 'Enter') {
+      if (e.key === 'Enter' && !e.repeat) {
         void connectSelected()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [connectSelected, deleteSelected])
+  }, [clearSelection, connectSelected, deleteSelected])
 
   // -------------------------------------------------------------------------
   // Criacao de nos pela toolbar
   // -------------------------------------------------------------------------
   const createNode = useCallback(
-    async (type: 'terminal' | 'stickyNote' | 'text') => {
-      const payload = useCanvasStore.getState().document?.payload
-      if (!payload) return
+    async (type: CreateTool) => {
+      const state = useCanvasStore.getState()
+      const payload = state.document?.payload
+      if (!payload || createInFlight.current) return
+      createInFlight.current = true
+      setCreating(true)
+      setActionError(undefined)
       const cwd = payload.workingDirectory || ''
-
-      // Coloca o novo no a direita do conjunto atual, nao em cima de outro.
-      // `max(x + largura)` em vez de `max(centro)`: dois nos de tipos
-      // diferentes tem larguras diferentes e se sobrepunham com o centro.
-      const frames = useCanvasStore.getState().nodes.map((n) => n.frame)
-      const baseX =
-        frames.length > 0
-          ? Math.max(...frames.map((f) => f.x + f.width)) + 80
-          : payload.canvasOrigin.x + 100
-      const baseY = frames.length > 0 ? Math.min(...frames.map((f) => f.y)) : payload.canvasOrigin.y + 100
-
-      const size = NODE_DEFAULT_SIZE[type]
-      const frame = { x: baseX, y: baseY, ...size }
+      const { frame, reveal } = placeNode(state.viewport, size, NODE_DEFAULT_SIZE[type], state.nodes.map((node) => node.frame))
+      const preset = TERMINAL_PRESETS.find((item) => item.agentType === agentType)
 
       const request =
         type === 'terminal'
           ? {
               type,
               frame,
-              value: createTerminalContent('Terminal', cwd, { agentType: 'generic_shell', command: '' }),
+              value: createTerminalContent(agentType === 'generic_shell' ? 'Terminal' : (preset?.name ?? 'Terminal'), cwd, {
+                agentType, command: preset?.command ?? '',
+              }),
             }
           : type === 'stickyNote'
             ? { type, frame, value: createStickyNoteContent(`Nota ${newIdSuffix()}`) }
-            : { type, frame, value: createTextContent('Texto') }
+            : type === 'text'
+              ? { type, frame, value: createTextContent('Texto') }
+              : { type, frame, value: createFileTreeContent('Arquivos', cwd) }
 
-      const created = await api.workspace.addNode(request)
-      if (!created) return
-      // O main e quem monta o conteudo final (ids, defaults do tipo), entao o nó
-      // volta pronto — nao precisa reabrir o workspace inteiro.
-      useCanvasStore.getState().appendNode(created)
-      select(created.id)
+      try {
+        const created = await api.workspace.addNode(request)
+        if (!created) {
+          setActionError('Não foi possível criar o nó.')
+          return
+        }
+        const current = useCanvasStore.getState()
+        if (current.document?.payload.id !== payload.id) return
+        current.appendNode(created)
+        select(created.id)
+        const next = reveal && current.viewport === state.viewport ? fitFrames([created.frame], size) : undefined
+        if (next) useCanvasStore.setState({ viewport: next })
+      } catch {
+        setActionError('Não foi possível criar o nó.')
+      } finally {
+        createInFlight.current = false
+        setCreating(false)
+      }
     },
-    [select, setDocument],
+    [agentType, select, size],
   )
 
-  const title = document?.payload.name ?? (booting ? 'carregando...' : 'sem workspace')
+  function fitCanvas(): void {
+    const state = useCanvasStore.getState()
+    const next = fitFrames(state.nodes.filter((node) => !state.selectedIds.size || state.selectedIds.has(node.id))
+      .map((node) => node.frame), size)
+    if (next) useCanvasStore.setState({ viewport: next })
+  }
+
+  const title = document?.payload.name ?? (booting ? 'Carregando...' : 'Sem workspace')
 
   return (
     <div className="app-root">
-      <header className="app-header">
-        <span className="app-title">open-maestri</span>
-        <span className="app-subtitle">{title}</span>
-        <div className="app-spacer" />
-        <button type="button" className="toolbar-button" onClick={() => void createNode('terminal')} disabled={!document}>
-          + terminal
-        </button>
-        <button type="button" className="toolbar-button" onClick={() => void createNode('stickyNote')} disabled={!document}>
-          + nota
-        </button>
-        <button type="button" className="toolbar-button" onClick={() => void createNode('text')} disabled={!document}>
-          + texto
-        </button>
-        <span className="app-zoom">{(viewport.zoom * 100).toFixed(0)}%</span>
-        <button type="button" className="toolbar-button" onClick={() => setZoom(viewport.zoom - CANVAS_ZOOM_STEP)}>
-          -
-        </button>
-        <button type="button" className="toolbar-button" onClick={() => setZoom(viewport.zoom + CANVAS_ZOOM_STEP)}>
-          +
-        </button>
-      </header>
+      <CanvasHeader title={title} ready={!!document && !booting} busy={creating}
+        agentType={agentType} onAgentChange={setAgentType} onCreate={(type) => void createNode(type)} />
 
-      <main className="app-canvas" ref={containerRef}>
-        {bootError ? <div className="app-boot-error">{bootError}</div> : null}
+      <main className="app-canvas" ref={containerRef} aria-label="Canvas do workspace">
         <Viewport onBackgroundClick={clearSelection}>
           <ConnectionLayer connections={renderedConnections} nodes={nodes} selectedId={firstSelected} />
           <CanvasNodes
@@ -307,15 +337,45 @@ export function App(): React.JSX.Element {
             onConnect={connectNodes}
           />
         </Viewport>
+        {booting || bootError || (document && !nodes.length) ? (
+          <CanvasLanding booting={booting} error={bootError} onRetry={retryBoot} />
+        ) : null}
       </main>
 
       <footer className="app-status">
-        <span>{nodes.length} nos</span>
-        <span>{rendered} conexoes</span>
-        <span>{selectedIds.size} selecionado(s)</span>
-        <span className="app-muted">
-          {hasBridge() ? 'main conectado' : 'sem bridge (modo web)'} · pan: meio do mouse, Shift ou Space · zoom: roda do mouse
-        </span>
+        {actionError && (
+          <div className="canvas-action-error">
+            <p role="alert">{actionError}</p>
+            <button type="button" className="toolbar-button" onClick={() => setActionError(undefined)}>Dispensar</button>
+          </div>
+        )}
+        <div className="canvas-context">
+          <span className="app-muted" title={hasBridge() ? 'Integração com o aplicativo conectada' : 'Sem integração com o aplicativo'}>{nodes.length} {nodes.length === 1 ? 'nó' : 'nós'}</span>
+          <span className="app-muted">{rendered} {rendered === 1 ? 'conexão' : 'conexões'}</span>
+          <span className="selection-count" role="status">{selectedIds.size} {selectedIds.size === 1 ? 'selecionado' : 'selecionados'}</span>
+          <button type="button" className="toolbar-button" aria-disabled={!canConnectPair}
+            title="Selecione dois nós compatíveis com Shift, ou arraste uma alça de conexão."
+            onClick={() => { if (canConnectPair) void connectSelected() }}>
+            <CanvasIcon path="M5 6 6.5 4.5a3 3 0 0 1 4.25 4.25L9.5 10m1.5 0-1.5 1.5a3 3 0 0 1-4.25-4.25L6.5 6m0 3.5 3-3" />Conectar
+          </button>
+        </div>
+        <div className="canvas-navigation" role="group" aria-label="Navegação do canvas">
+          <button type="button" className="toolbar-button" aria-pressed={panMode} title="Arraste o fundo para mover a vista"
+            onClick={togglePanMode}>Mover vista</button>
+          <button type="button" className="toolbar-button" aria-disabled={!nodes.length || !size.width || !size.height}
+            onClick={fitCanvas} title={selectedIds.size ? 'Enquadrar nós selecionados' : 'Enquadrar todos os nós'}>Enquadrar</button>
+          <div className="canvas-zoom" role="group" aria-label="Zoom">
+            <button type="button" className="toolbar-button zoom-step" aria-label="Reduzir zoom" aria-disabled={viewport.zoom <= CANVAS_MIN_ZOOM}
+              onClick={() => { if (viewport.zoom > CANVAS_MIN_ZOOM) setZoom(viewport.zoom - CANVAS_ZOOM_STEP) }}>
+              <CanvasIcon path="M3 8h10" />
+            </button>
+            <span className="app-zoom">{(viewport.zoom * 100).toFixed(0)}%</span>
+            <button type="button" className="toolbar-button zoom-step" aria-label="Aumentar zoom" aria-disabled={viewport.zoom >= CANVAS_MAX_ZOOM}
+              onClick={() => { if (viewport.zoom < CANVAS_MAX_ZOOM) setZoom(viewport.zoom + CANVAS_ZOOM_STEP) }}>
+              <CanvasIcon path="M3 8h10M8 3v10" />
+            </button>
+          </div>
+        </div>
       </footer>
     </div>
   )

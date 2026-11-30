@@ -84,6 +84,7 @@
       "icon": "resources/icon.png"
     },
     "nsis": {
+      "include": "resources/installer.nsh",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,

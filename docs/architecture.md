@@ -96,6 +96,10 @@ Duas instancias de emulador: a headless no main serve para scrollback persistent
 - Escrita atomica serializada por workspace (fila por `workspaceId`).
 - PTY data chega por callback; repasse ao renderer com throttle por frame (16 ms) para nao saturar IPC.
 
+## Desinstalacao NSIS no Windows
+
+O hook em `resources/installer.nsh` remove somente ativadores COM de notificacao do Electron em HKCU cujo `LocalServer32` aponta para o executavel da instalacao sendo removida. Exige rotulo e flag do Electron e preserva chaves com dados adicionais. Nao remove registros de outras instalacoes, preferencias de notificacao, dados de usuario ou entradas de outras contas. O portatil nao usa esse hook.
+
 ## On-Disk Layout
 
 ```

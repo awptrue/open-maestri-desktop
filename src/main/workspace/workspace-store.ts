@@ -128,10 +128,10 @@ export class WorkspaceStore {
       locationType: 'local',
       createdAt: payload.createdAt,
     }
-    this.manifest.workspaces.unshift(entry)
-
     await this.persistence.ensureWorkspaceDirs(id)
-    await Promise.all([this.persistence.saveWorkspace(doc), this.persistence.saveManifest(this.manifest)])
+    await this.persistence.saveWorkspace(doc)
+    this.manifest.workspaces.unshift(entry)
+    await this.persistence.saveManifest(this.manifest)
     await this.setActive(id, doc)
     log.info(`workspace criado: ${name} (${id})`)
     return doc

@@ -120,6 +120,31 @@ describe('runtime — persistencia e PTY no Windows', () => {
     expect(missing).toContain('nao encontrado')
   })
 
+  it('nao registra workspace sem documento quando a criacao falha e o usuario tenta novamente', async () => {
+    const root = makeRoot()
+    const paths = createPaths(root)
+    const persistence = new PersistenceManager(paths)
+    const store = new WorkspaceStore(persistence, new TerminalManager(), 60_000)
+    cleanup.unshift(() => store.shutdown().catch(() => undefined))
+
+    await store.load()
+    await fs.rmdir(paths.workspacesDir)
+    await fs.writeFile(paths.workspacesDir, 'fault fixture')
+    await expect(store.createWorkspace('Failed', root)).rejects.toThrow()
+    expect(store.getManifest().workspaces).toEqual([])
+    expect(store.getActiveWorkspace()).toBeUndefined()
+
+    await fs.unlink(paths.workspacesDir)
+    await fs.mkdir(paths.workspacesDir)
+    const created = await store.createWorkspace('Recovered', root)
+    await store.shutdown()
+
+    const manifest = await persistence.loadManifest()
+    expect(manifest.workspaces.map((entry) => entry.id)).toEqual([created.payload.id])
+    expect((await persistence.loadWorkspace(created.payload.id))?.payload.name).toBe('Recovered')
+    expect((await persistence.loadAppState()).activeWorkspaceId).toBe(created.payload.id)
+  })
+
   it('so marca needsRecovery quando o run anterior morreu sem shutdown', async () => {
     const root = makeRoot()
     const paths = createPaths(root)

@@ -7,6 +7,7 @@ import type { CanvasNode } from '@shared/models/workspace'
 import type { NodeContentType } from '@shared/models/node-content'
 
 import { useCanvasStore, visibleWorldFrame, type Viewport as ViewportState } from '../store'
+import { canConnectNodes } from './canvas-actions'
 import { ConnectionDraft } from './ConnectionLayer'
 import { FileTreeNode } from './FileTreeNode'
 import { NodeChrome } from './NodeChrome'
@@ -45,33 +46,7 @@ function targetAt(gesture: Gesture, event: GripEvent): string | undefined {
     ?.closest<HTMLElement>('[data-canvas-node-id]')
   if (hit?.parentElement !== world) return undefined
   const toId = hit.dataset.canvasNodeId
-  if (!toId || toId === fromId) return undefined
-
-  const { nodes, connections, noteConnections, portalConnections } = useCanvasStore.getState()
-  const from = nodes.find((node) => node.id === fromId)
-  const to = nodes.find((node) => node.id === toId)
-  if (!from || !to) return undefined
-  const terminal = from.content.type === 'terminal' ? from : to
-  const other = terminal === from ? to : from
-  if (terminal.content.type !== 'terminal') return undefined
-
-  const terminalId = terminal.content.value.id
-  switch (other.content.type) {
-    case 'terminal': {
-      const otherId = other.content.value.id
-      return otherId !== terminalId && !connections.some(({ terminalIdA, terminalIdB }) =>
-        (terminalIdA === terminalId && terminalIdB === otherId) || (terminalIdA === otherId && terminalIdB === terminalId),
-      ) ? toId : undefined
-    }
-    case 'stickyNote':
-      return noteConnections.some((link) => link.terminalId === terminalId && link.noteNodeId === other.id)
-        ? undefined : toId
-    case 'portal':
-      return portalConnections.some((link) => link.terminalId === terminalId && link.portalNodeId === other.id)
-        ? undefined : toId
-    default:
-      return undefined
-  }
+  return toId && canConnectNodes(useCanvasStore.getState(), fromId, toId) ? toId : undefined
 }
 
 /** Cor de destaque por tipo, igual aos presets do macOS. */
@@ -416,6 +391,12 @@ const NodeShell = memo(function NodeShell({
       }}
       role="group"
       aria-label={`${node.content.type}: ${label}`}
+      tabIndex={0}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget || event.code !== 'Space' || event.ctrlKey || event.altKey || event.metaKey) return
+        event.preventDefault()
+        if (!event.repeat) onSelect(node.id, event.shiftKey)
+      }}
     >
       {type !== 'text' && (
         <NodeChrome type={type} label={label} onDrag={startDrag}

@@ -42,6 +42,10 @@ export function resolveRoot(): string {
   return join(homedir(), APP_DATA_DIRECTORY_NAME)
 }
 
+export function resolveWorkspaceWorkingDirectory(requested?: string): string {
+  return requested?.trim() || (process.env.PORTABLE_EXECUTABLE_DIR ? homedir() : process.cwd())
+}
+
 export function createPaths(root = resolveRoot()): Paths {
   const workspacesDir = join(root, 'workspaces')
   return {

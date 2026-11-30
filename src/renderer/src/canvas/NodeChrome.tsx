@@ -58,8 +58,8 @@ export function NodeChrome({
         </button>
       )}
       {onConnectStart && (
-        <button type="button" className="node-chrome-button node-connect-handle"
-          aria-label={`Arrastar para conectar: ${label}`} title="Arraste para conectar a outro no"
+        <button type="button" className="node-chrome-button node-connect-handle" tabIndex={-1}
+          aria-label={`Arrastar para conectar: ${label}`} title="Arraste para conectar; pelo teclado, selecione dois nós e pressione Enter."
           onPointerDown={onConnectStart} onPointerMove={onConnectMove} onPointerUp={onConnectEnd}
           onPointerCancel={onConnectCancel} onLostPointerCapture={onConnectCancel}>
           <Icon path="M5 6 6.5 4.5a3 3 0 0 1 4.25 4.25L9.5 10m1.5 0-1.5 1.5a3 3 0 0 1-4.25-4.25L6.5 6m0 3.5 3-3" />

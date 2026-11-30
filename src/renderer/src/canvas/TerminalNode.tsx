@@ -10,7 +10,7 @@
  * esse id que as conexoes e o CLI usam para achar o agente.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
@@ -30,11 +30,13 @@ interface Props {
 type Phase = 'idle' | 'starting' | 'running' | 'exited' | 'failed'
 
 export function TerminalNode({ content, active }: Props): React.JSX.Element {
+  const keyboardHintId = useId()
   const hostRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | undefined>(undefined)
   const fitRef = useRef<FitAddon | undefined>(undefined)
   const [phase, setPhase] = useState<Phase>('idle')
   const [error, setError] = useState<string | undefined>(undefined)
+  const [tabNavigationArmed, setTabNavigationArmed] = useState(false)
 
   useEffect(() => {
     const host = hostRef.current
@@ -56,6 +58,42 @@ export function TerminalNode({ content, active }: Props): React.JSX.Element {
     term.open(host)
     termRef.current = term
     fitRef.current = fit
+
+    let releaseNextTab = false
+    let navigationTabHeld = false
+    const resetTabNavigation = (): void => {
+      releaseNextTab = false
+      navigationTabHeld = false
+      setTabNavigationArmed(false)
+    }
+    resetTabNavigation()
+    const textarea = term.textarea
+    textarea?.setAttribute('aria-describedby', keyboardHintId)
+    textarea?.setAttribute('aria-keyshortcuts', 'F6')
+    textarea?.addEventListener('blur', resetTabNavigation)
+    term.attachCustomKeyEventHandler((event) => {
+      if (event.key === 'F6' && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing) {
+        event.preventDefault()
+        event.stopPropagation()
+        if (event.type === 'keydown' && !event.repeat) {
+          releaseNextTab = true
+          setTabNavigationArmed(true)
+        }
+        return false
+      }
+      if (event.key === 'Tab' && navigationTabHeld) {
+        if (event.type === 'keyup') navigationTabHeld = false
+        return false
+      }
+      if (releaseNextTab && event.type === 'keydown' && event.key !== 'Shift') {
+        resetTabNavigation()
+        if (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing) {
+          navigationTabHeld = true
+          return false
+        }
+      }
+      return true
+    })
 
     const safeFit = (): { cols: number; rows: number } => {
       try {
@@ -130,16 +168,22 @@ export function TerminalNode({ content, active }: Props): React.JSX.Element {
       dataSub.dispose()
       offData?.()
       offExit?.()
+      textarea?.removeEventListener('blur', resetTabNavigation)
       term.dispose()
       termRef.current = undefined
       fitRef.current = undefined
       // Nao destruir o PTY aqui: desmontar por culling (pan) mataria o agente.
     }
-  }, [active, content.id, content.agentType, content.command, content.workingDirectory, content.shellPath])
+  }, [active, content.id, content.agentType, content.command, content.workingDirectory, content.shellPath, keyboardHintId])
 
   return (
     <div className="node-terminal">
       <div className="node-terminal-host" ref={hostRef} />
+      {active ? (
+        <div id={keyboardHintId} className="node-terminal-keyboard-hint" aria-live="polite">
+          {tabNavigationArmed ? 'Tab avança, Shift+Tab volta' : 'Sair do terminal: F6, depois Tab'}
+        </div>
+      ) : null}
       {phase === 'failed' ? <div className="node-terminal-error">{error}</div> : null}
     </div>
   )
