@@ -10,9 +10,9 @@ Conecte os terminais para que os agentes conversem diretamente pela CLI `omaestr
 
 ## Estado do Projeto
 
-A versão 1 está em desenvolvimento. A validação para lançamento tem foco no Windows 10 (x64).
+**O desenvolvimento está pausado.** Não há data prevista para retomar. O código-fonte continua disponível, mas a v1 para Windows 10 (x64) não foi lançada.
 
-O candidato atual de QA (portátil `971870D0`, NSIS `191AFC1F`) passou nos testes de empacotamento, ConPTY, CLI, recuperação do workspace e instalação por usuário. Para validar o lançamento, ainda faltam o arrasto físico pela alça de conexão, o layout a 125% nativos nos dois tamanhos de janela, a troca de mensagens com agente autenticado e a exibição de banner e limpeza COM no instalador atual.
+O último candidato de QA (portátil `971870D0`, NSIS `191AFC1F`) passou nos testes de empacotamento, ConPTY, CLI, recuperação do workspace e instalação por usuário. Não é uma versão estável. Ainda faltam validar o arrasto da alça de conexão com o mouse, o layout a 125% nativos na janela mínima e maximizada, a troca de mensagens com um agente autenticado e a exibição de banner e a limpeza COM no instalador atual.
 
 | Etapa | Estado |
 | --- | --- |

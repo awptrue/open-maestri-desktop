@@ -10,9 +10,9 @@ Connect terminals to let agents communicate directly through the `omaestri` CLI.
 
 ## Project Status
 
-Version 1 is in development. Release validation focuses on Windows 10 (x64).
+**Development is paused.** There is no scheduled restart date. The source remains available, but v1 for Windows 10 (x64) has not been released.
 
-The current QA candidate (portable `971870D0`, NSIS `191AFC1F`) has passed packaging, ConPTY, CLI, workspace recovery, and per-user installation checks. Release validation still requires a physical connection drag, native 125% layout in both window states, an authenticated agent exchange, and banner display and COM cleanup on the current installer.
+The last QA candidate (portable `971870D0`, NSIS `191AFC1F`) passed packaging, ConPTY, CLI, workspace recovery, and per-user installation checks. It is not a stable release. Remaining checks: dragging the connection handle with a mouse, native 125% layout in the minimum and maximized windows, message exchange with an authenticated agent, and banner display and COM cleanup on the current installer.
 
 | Milestone | Status |
 | --- | --- |
